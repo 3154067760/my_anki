@@ -1,0 +1,1719 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0066CC" />
+  <title>MiniAnki</title>
+  <style>
+    :root {
+      --bg: #f5f5f5;
+      --card: #ffffff;
+      --primary: #0066cc;
+      --primary-hover: #0052a3;
+      --secondary: #888888;
+      --border: #d0d0d0;
+      --text: #2a2a2a;
+      --danger: #c92a2a;
+      --toolbar-h: 48px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      font-family: var(--font);
+      font-size: 14px;
+      color: var(--text);
+      background: var(--bg);
+    }
+    body.locked .tab-bar .tab-btn:not(.force-only),
+    body.locked .panel:not(#panel-review) { pointer-events: none; opacity: 0.35; }
+    body.create-locked #createForm { pointer-events: none; opacity: 0.4; user-select: none; }
+    .create-blocked {
+      background: #fff8e6;
+      border: 1px solid #ffc107;
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+      text-align: center;
+    }
+    .create-blocked strong { color: #c92a2a; display: block; margin-bottom: 8px; font-size: 15px; }
+    .create-blocked p { margin: 0 0 12px; color: var(--text); line-height: 1.5; font-size: 13px; }
+    .hidden { display: none !important; }
+
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 0 12px;
+      height: var(--toolbar-h);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      font-weight: 700;
+      color: var(--primary);
+      font-size: 16px;
+    }
+    .due-badge {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--primary);
+    }
+    .due-badge.alert { color: var(--danger); }
+
+    .tab-bar {
+      display: flex;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: var(--toolbar-h);
+      z-index: 99;
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 12px 8px;
+      border: none;
+      background: transparent;
+      font-size: 13px;
+      cursor: pointer;
+      color: var(--text);
+      border-bottom: 3px solid transparent;
+    }
+    .tab-btn:hover:not(:disabled) { background: #eef4fb; }
+    .tab-btn.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+      font-weight: 600;
+    }
+    .tab-btn:disabled { cursor: not-allowed; opacity: 0.4; }
+
+    .main { max-width: 720px; margin: 0 auto; padding: 16px 12px 32px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    h2.section-title {
+      margin: 0 0 12px;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .btn {
+      padding: 8px 16px;
+      border-radius: 4px;
+      font-size: 13px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      font-family: inherit;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary {
+      background: var(--card);
+      color: var(--secondary);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { background: #eee; }
+    .btn-block { width: 100%; margin-top: 8px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+    /* —— 新建卡片 —— */
+    .card-side {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 16px;
+    }
+    .card-side h3 {
+      margin: 0 0 10px;
+      font-size: 14px;
+      color: var(--primary);
+    }
+    .edit-zone {
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .edit-zone.focused,
+    .edit-zone.drag-over {
+      border-color: var(--primary);
+      background: #f0f6fc;
+    }
+    .edit-zone textarea {
+      width: 100%;
+      min-height: 72px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 8px;
+      font-family: inherit;
+      font-size: 14px;
+      resize: vertical;
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--secondary);
+      margin: 6px 0 0;
+    }
+    .img-gallery {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+      min-height: 0;
+    }
+    .img-gallery-empty {
+      width: 100%;
+      padding: 10px;
+      border: 1px dashed var(--border);
+      border-radius: 4px;
+      color: var(--secondary);
+      font-size: 12px;
+      text-align: center;
+    }
+    .img-gallery.flash {
+      animation: gallery-flash 0.6s ease;
+    }
+    @keyframes gallery-flash {
+      0% { background: #d4edff; }
+      100% { background: transparent; }
+    }
+    .paste-toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(0, 0, 0, 0.82);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 13px;
+      z-index: 10000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+    }
+    .paste-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+    .img-thumb {
+      position: relative;
+      width: 88px;
+      height: 88px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--bg);
+    }
+    .img-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .img-thumb button {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 50%;
+      background: rgba(0,0,0,0.55);
+      color: #fff;
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0;
+    }
+    .audio-row {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .audio-row audio { max-width: 100%; height: 32px; }
+    .audio-row .record-hint {
+      font-size: 12px;
+      color: var(--danger);
+      font-weight: 600;
+    }
+    .btn-recording {
+      background: var(--danger) !important;
+      border-color: var(--danger) !important;
+      color: #fff !important;
+    }
+    .save-bar { margin-top: 8px; text-align: center; }
+
+    /* —— 复习 —— */
+    .review-meta {
+      text-align: center;
+      color: var(--secondary);
+      font-size: 12px;
+      margin-bottom: 12px;
+    }
+    .flip-scene {
+      perspective: 1200px;
+      width: 100%;
+      min-height: 280px;
+      margin-bottom: 16px;
+    }
+    .flip-card {
+      position: relative;
+      width: 100%;
+      min-height: 280px;
+      transform-style: preserve-3d;
+      transition: transform 0.45s ease;
+      cursor: pointer;
+    }
+    .flip-card.flipped { transform: rotateY(180deg); }
+    .flip-face {
+      position: absolute;
+      inset: 0;
+      backface-visibility: hidden;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+      padding: 20px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .flip-face.back { transform: rotateY(180deg); }
+    .face-label {
+      font-size: 11px;
+      color: var(--secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .face-text {
+      width: 100%;
+      text-align: center;
+      font-size: 18px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .face-imgs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      width: 100%;
+    }
+    .face-imgs img {
+      max-width: 100%;
+      max-height: 200px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+    .play-audio-btn {
+      padding: 6px 14px;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .grade-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .grade-btn {
+      padding: 12px 6px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    .grade-btn span {
+      font-size: 11px;
+      font-weight: 400;
+      opacity: 0.92;
+    }
+    .grade-forgot { background: var(--danger); }
+    .grade-hard { background: #e67700; }
+    .grade-good { background: #2b8a3e; }
+    .grade-easy { background: var(--primary); }
+    .empty-state {
+      text-align: center;
+      padding: 40px 16px;
+      color: var(--secondary);
+    }
+    .empty-state p { margin: 0 0 8px; }
+
+    /* —— 设置 —— */
+    .settings-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .settings-card h3 { margin: 0 0 8px; font-size: 14px; }
+    .settings-card p.desc {
+      font-size: 12px;
+      color: var(--secondary);
+      margin: 0 0 12px;
+      line-height: 1.5;
+    }
+    .setting-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .setting-line input[type="time"] {
+      padding: 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    .status-text { font-size: 12px; margin-top: 8px; }
+    .status-text.ok { color: #2b8a3e; }
+    .status-text.warn { color: #e67700; }
+    .status-text.err { color: var(--danger); }
+
+    /* —— 强制锁屏 —— */
+    .force-lock {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(0, 0, 0, 0.92);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .force-box {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 28px 24px;
+      max-width: 380px;
+      width: 100%;
+      text-align: center;
+      position: relative;
+      z-index: 10000;
+    }
+    .force-box h2 { margin: 0 0 12px; font-size: 20px; }
+    .force-box p { color: var(--secondary); margin: 0 0 20px; line-height: 1.5; }
+    .force-box strong { color: var(--danger); }
+    .force-box .btn-primary { padding: 14px 28px; font-size: 16px; }
+
+    @media (max-width: 520px) {
+      .img-thumb { width: 72px; height: 72px; }
+      .face-text { font-size: 16px; }
+      .grade-row { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <span class="brand">MiniAnki</span>
+    <span class="due-badge" id="dueBadge">0 待复习</span>
+  </header>
+
+  <nav class="tab-bar" id="tabBar">
+    <button type="button" class="tab-btn active" data-tab="create">新建卡片</button>
+    <button type="button" class="tab-btn" data-tab="review">今日复习</button>
+    <button type="button" class="tab-btn" data-tab="settings">系统设置</button>
+  </nav>
+
+  <main class="main">
+    <!-- 新建 -->
+    <section id="panel-create" class="panel active">
+      <h2 class="section-title">新建卡片</h2>
+
+      <div class="create-blocked hidden" id="createBlocked">
+        <strong>今日不可添加卡片</strong>
+        <p id="createBlockedMsg"></p>
+        <button type="button" class="btn btn-primary" id="btnGoReview">先去复习</button>
+      </div>
+
+      <div id="createForm">
+      <div class="card-side" data-side="front">
+        <h3>正面</h3>
+        <div class="edit-zone" tabindex="0">
+          <textarea placeholder="正面文本（聚焦后 Ctrl+V 可粘贴截图/图片）" data-field="text"></textarea>
+          <p class="hint">在输入框内 Ctrl+V 粘贴图片 · 或批量选择 · 或拖拽到本区域</p>
+          <div class="img-gallery" data-gallery></div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary" data-action="pick-images">批量上传图片</button>
+            <input type="file" accept="image/*" multiple hidden data-input="images" />
+          </div>
+          <div class="audio-row">
+            <button type="button" class="btn btn-secondary" data-action="record-audio">开始录音</button>
+            <button type="button" class="btn btn-secondary" data-action="pick-audio">上传 MP3</button>
+            <input type="file" accept="audio/mpeg,.mp3" hidden data-input="audio" />
+            <span class="record-hint hidden" data-record-hint>录音中…</span>
+            <audio controls hidden data-audio-preview></audio>
+            <button type="button" class="btn btn-secondary hidden" data-action="clear-audio">移除音频</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card-side" data-side="back">
+        <h3>背面</h3>
+        <div class="edit-zone" tabindex="0">
+          <textarea placeholder="背面文本（聚焦后 Ctrl+V 可粘贴截图/图片）" data-field="text"></textarea>
+          <p class="hint">在输入框内 Ctrl+V 粘贴图片 · 或批量选择 · 或拖拽到本区域</p>
+          <div class="img-gallery" data-gallery></div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary" data-action="pick-images">批量上传图片</button>
+            <input type="file" accept="image/*" multiple hidden data-input="images" />
+          </div>
+          <div class="audio-row">
+            <button type="button" class="btn btn-secondary" data-action="record-audio">开始录音</button>
+            <button type="button" class="btn btn-secondary" data-action="pick-audio">上传 MP3</button>
+            <input type="file" accept="audio/mpeg,.mp3" hidden data-input="audio" />
+            <span class="record-hint hidden" data-record-hint>录音中…</span>
+            <audio controls hidden data-audio-preview></audio>
+            <button type="button" class="btn btn-secondary hidden" data-action="clear-audio">移除音频</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="save-bar">
+        <button type="button" class="btn btn-primary btn-block" id="btnSaveCard">保存卡片</button>
+      </div>
+      </div>
+    </section>
+
+    <!-- 复习 -->
+    <section id="panel-review" class="panel">
+      <div id="reviewIdle" class="empty-state hidden">
+        <p id="reviewIdleMsg">今日复习已完成</p>
+        <p class="hint">没有待复习的卡片</p>
+      </div>
+      <div id="reviewEmpty" class="empty-state hidden">
+        <p>还没有卡片，请先在「新建卡片」添加。</p>
+      </div>
+      <div id="reviewActive" class="hidden">
+        <p class="review-meta" id="reviewProgress">1 / 1</p>
+        <div class="flip-scene">
+          <div class="flip-card" id="flipCard">
+            <div class="flip-face front" id="faceFront">
+              <span class="face-label">正面 · 点击翻转</span>
+              <div class="face-text" id="rfText"></div>
+              <div class="face-imgs" id="rfImgs"></div>
+              <button type="button" class="play-audio-btn hidden" id="rfAudioBtn">播放正面音频</button>
+            </div>
+            <div class="flip-face back" id="faceBack">
+              <span class="face-label">背面</span>
+              <div class="face-text" id="rbText"></div>
+              <div class="face-imgs" id="rbImgs"></div>
+              <button type="button" class="play-audio-btn hidden" id="rbAudioBtn">播放背面音频</button>
+            </div>
+          </div>
+        </div>
+        <p class="hint" id="flipHint" style="text-align:center;margin-bottom:12px;">点击卡片查看背面</p>
+        <div class="grade-row hidden" id="gradeRow">
+          <button type="button" class="grade-btn grade-forgot" data-grade="again">忘记 <span id="lblAgain">1 天</span></button>
+          <button type="button" class="grade-btn grade-hard" data-grade="hard">模糊 <span id="lblHard">1 天</span></button>
+          <button type="button" class="grade-btn grade-good" data-grade="good">记住 <span id="lblGood">1 天</span></button>
+          <button type="button" class="grade-btn grade-easy" data-grade="easy">简单 <span id="lblEasy">2 天</span></button>
+        </div>
+        <p class="hint" style="text-align:center;margin-top:10px;">艾宾浩斯曲线：记住按 1→2→4→7… 推进；简单跳一档（更久后再复习）</p>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section id="panel-settings" class="panel">
+      <h2 class="section-title">系统设置</h2>
+      <div class="settings-card">
+        <h3>每日提醒</h3>
+        <p class="desc">到点发送浏览器桌面通知；存在逾期未复习卡片时，打开网站将全屏锁定直至复习完成。</p>
+        <label class="setting-line">
+          <span>启用提醒</span>
+          <input type="checkbox" id="reminderOn" checked />
+        </label>
+        <label class="setting-line">
+          <span>提醒时间</span>
+          <input type="time" id="reminderTime" value="09:00" />
+        </label>
+        <button type="button" class="btn btn-primary" id="btnNotifyPerm">开启浏览器通知权限</button>
+        <p class="status-text" id="notifyStatus"></p>
+      </div>
+      <div class="settings-card">
+        <h3>本地文件夹</h3>
+        <p class="desc">
+          推荐：用 <code>python server.py</code> 启动时，数据自动存到项目 <code>data/minianaki-data.json</code>。<br />
+          也可绑定电脑上的任意文件夹（Chrome / Edge），保存时写入该文件夹内的 <code>minianaki-data.json</code>。
+        </p>
+        <div class="btn-row" style="margin-top:0">
+          <button type="button" class="btn btn-primary" id="btnBindFolder">绑定本地文件夹</button>
+          <button type="button" class="btn btn-secondary" id="btnImport">从 JSON 恢复</button>
+        </div>
+        <p class="status-text" id="localFileStatus"></p>
+      </div>
+      <div class="settings-card">
+        <h3>数据备份</h3>
+        <p class="desc">另存一份 JSON 到下载文件夹（含图片与音频 base64）。</p>
+        <button type="button" class="btn btn-secondary" id="btnExport">导出 JSON 副本</button>
+      </div>
+    </section>
+  </main>
+
+  <div class="paste-toast" id="pasteToast" role="status"></div>
+
+  <div class="force-lock hidden" id="forceLock">
+    <div class="force-box">
+      <h2>请先完成复习</h2>
+      <p id="forceMessage">你有 <strong id="forceCount">0</strong> 张卡片待复习。昨日未复习的也必须今日补完，完成后才能添加新卡片。</p>
+      <button type="button" class="btn btn-primary force-only" id="btnForceReview">进入复习</button>
+    </div>
+  </div>
+
+  <script>
+(function () {
+  "use strict";
+
+  const STORAGE_CARDS = "minianaki_cards";
+  const STORAGE_SETTINGS = "minianaki_settings";
+  const IDB_NAME = "minianaki";
+  const IDB_STORE = "data";
+  const DAY_MS = 86400000;
+  /* 艾宾浩斯遗忘曲线：成功「记住」后的复习间隔（天） */
+  const EBBINGHAUS_DAYS = [1, 2, 4, 7, 15, 30, 60, 90];
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  let cards = [];
+  let settings = { reminderOn: true, reminderTime: "09:00", lastNotifyDate: "" };
+  let reviewQueue = [];
+  let reviewIndex = 0;
+  let flipped = false;
+  let localDirHandle = null;
+  let localFileHandle = null;
+  let projectDataApi = false;
+  const DISK_FILENAME = "minianaki-data.json";
+
+  /* —— IndexedDB 本地存储 —— */
+  function openIDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function idbGet(key) {
+    return openIDB().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const req = db.transaction(IDB_STORE, "readonly").objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        })
+    );
+  }
+
+  function idbSet(key, value) {
+    return openIDB().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put(value, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        })
+    );
+  }
+
+  function buildSnapshot() {
+    return {
+      version: 1,
+      cards,
+      settings,
+      savedAt: new Date().toISOString(),
+    };
+  }
+
+  function applySnapshot(data) {
+    if (!data) return;
+    if (Array.isArray(data.cards)) cards = data.cards;
+    else if (Array.isArray(data)) cards = data;
+    if (data.settings) settings = { ...settings, ...data.settings };
+  }
+
+  async function ensureDirPermission(mode) {
+    if (!localDirHandle?.queryPermission) return false;
+    let perm = await localDirHandle.queryPermission({ mode });
+    if (perm !== "granted") perm = await localDirHandle.requestPermission({ mode });
+    return perm === "granted";
+  }
+
+  async function ensureFilePermission(mode) {
+    if (!localFileHandle?.queryPermission) return false;
+    let perm = await localFileHandle.queryPermission({ mode });
+    if (perm !== "granted") perm = await localFileHandle.requestPermission({ mode });
+    return perm === "granted";
+  }
+
+  async function probeProjectApi() {
+    try {
+      const r = await fetch("/api/data", { method: "GET" });
+      projectDataApi = r.ok;
+      return projectDataApi;
+    } catch {
+      projectDataApi = false;
+      return false;
+    }
+  }
+
+  async function readProjectData() {
+    const r = await fetch("/api/data");
+    if (!r.ok) return null;
+    return r.json();
+  }
+
+  async function writeProjectData(snapshot) {
+    if (!projectDataApi) return;
+    await fetch("/api/data", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(snapshot),
+    });
+  }
+
+  async function writeToDir(snapshot) {
+    if (!localDirHandle) return;
+    if (!(await ensureDirPermission("readwrite"))) return;
+    const fh = await localDirHandle.getFileHandle(DISK_FILENAME, { create: true });
+    const w = await fh.createWritable();
+    await w.write(JSON.stringify(snapshot, null, 2));
+    await w.close();
+  }
+
+  async function readFromDir() {
+    if (!localDirHandle) return null;
+    if (!(await ensureDirPermission("read"))) return null;
+    try {
+      const fh = await localDirHandle.getFileHandle(DISK_FILENAME);
+      const file = await fh.getFile();
+      return JSON.parse(await file.text());
+    } catch (e) {
+      if (e.name === "NotFoundError") return null;
+      throw e;
+    }
+  }
+
+  async function writeLocalFile(snapshot) {
+    if (!localFileHandle) return;
+    if (!(await ensureFilePermission("readwrite"))) return;
+    const writable = await localFileHandle.createWritable();
+    await writable.write(JSON.stringify(snapshot, null, 2));
+    await writable.close();
+  }
+
+  async function readLocalFile() {
+    if (!localFileHandle) return null;
+    if (!(await ensureFilePermission("read"))) return null;
+    const file = await localFileHandle.getFile();
+    return JSON.parse(await file.text());
+  }
+
+  async function writeToDisk(snapshot) {
+    if (projectDataApi) {
+      try {
+        await writeProjectData(snapshot);
+      } catch (e) {
+        console.warn("写入项目 data/ 失败", e);
+      }
+    }
+    try {
+      await writeToDir(snapshot);
+    } catch (e) {
+      console.warn("写入绑定文件夹失败", e);
+    }
+    try {
+      await writeLocalFile(snapshot);
+    } catch (e) {
+      console.warn("写入绑定文件失败", e);
+    }
+  }
+
+  async function readFromDisk() {
+    if (projectDataApi) {
+      try {
+        const d = await readProjectData();
+        if (d && (d.cards?.length || Object.keys(d.settings || {}).length)) return d;
+      } catch (e) {
+        console.warn("读取项目 data/ 失败", e);
+      }
+    }
+    if (localDirHandle) {
+      try {
+        const d = await readFromDir();
+        if (d) return d;
+      } catch (e) {
+        console.warn("读取绑定文件夹失败", e);
+      }
+    }
+    if (localFileHandle) {
+      try {
+        return await readLocalFile();
+      } catch (e) {
+        console.warn("读取绑定文件失败", e);
+      }
+    }
+    return null;
+  }
+
+  async function persistAll() {
+    const snapshot = buildSnapshot();
+    await idbSet("snapshot", snapshot);
+    localStorage.setItem(STORAGE_CARDS, JSON.stringify(cards));
+    localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+    await writeToDisk(snapshot);
+  }
+
+  async function loadData() {
+    cards = [];
+    settings = { reminderOn: true, reminderTime: "09:00", lastNotifyDate: "" };
+
+    await probeProjectApi();
+
+    try {
+      localDirHandle = await idbGet("dirHandle");
+    } catch {
+      localDirHandle = null;
+    }
+    try {
+      localFileHandle = await idbGet("fileHandle");
+    } catch {
+      localFileHandle = null;
+    }
+
+    let loaded = false;
+    const fromDisk = await readFromDisk();
+    if (fromDisk) {
+      applySnapshot(fromDisk);
+      loaded = true;
+    }
+
+    if (!loaded) {
+      try {
+        const snap = await idbGet("snapshot");
+        if (snap) {
+          applySnapshot(snap);
+          loaded = true;
+        }
+      } catch { /* fall through */ }
+    }
+
+    if (!loaded) {
+      try {
+        const c = localStorage.getItem(STORAGE_CARDS);
+        cards = c ? JSON.parse(c) : [];
+        const s = localStorage.getItem(STORAGE_SETTINGS);
+        if (s) settings = { ...settings, ...JSON.parse(s) };
+      } catch {
+        cards = [];
+      }
+    }
+
+    let migrated = false;
+    cards = cards.map((c) => {
+      const n = normalizeCard(c);
+      if (c.reps == null) migrated = true;
+      return n;
+    });
+    if (migrated && cards.length) await persistAll();
+  }
+
+  function normalizeCard(card) {
+    if (card.reps == null) {
+      card.reps = 0;
+      if (card.interval > 1) {
+        const idx = EBBINGHAUS_DAYS.indexOf(card.interval);
+        card.reps = idx >= 0 ? idx + 1 : 1;
+      }
+    }
+    if (card.interval == null) card.interval = 1;
+    return card;
+  }
+
+  function formatIntervalDays(days) {
+    if (days <= 0) return "今日";
+    if (days === 1) return "1 天";
+    if (days < 30) return `${days} 天`;
+    if (days === 30) return "1 月";
+    return `${Math.round(days / 30)} 月`;
+  }
+
+  function previewSchedule(card) {
+    const base = normalizeCard({ ...card });
+    return {
+      again: formatIntervalDays(1),
+      hard: formatIntervalDays(previewHardDays(base)),
+      good: formatIntervalDays(previewGoodDays(base)),
+      easy: formatIntervalDays(previewEasyDays(base)),
+    };
+  }
+
+  function previewHardDays(card) {
+    return Math.max(1, Math.round((card.interval || 1) * 1.3));
+  }
+
+  function previewGoodDays(card) {
+    const nextRep = (card.reps || 0) + 1;
+    const idx = Math.min(nextRep - 1, EBBINGHAUS_DAYS.length - 1);
+    return EBBINGHAUS_DAYS[idx];
+  }
+
+  function previewEasyDays(card) {
+    const nextRep = (card.reps || 0) + 1;
+    const goodIdx = Math.min(nextRep - 1, EBBINGHAUS_DAYS.length - 1);
+    const easyIdx = Math.min(goodIdx + 1, EBBINGHAUS_DAYS.length - 1);
+    return EBBINGHAUS_DAYS[easyIdx];
+  }
+
+  function applyGrade(card, type) {
+    const c = normalizeCard({ ...card });
+    const today = startOfDay();
+
+    if (type === "again") {
+      c.reps = 0;
+      c.interval = 1;
+      c.nextReviewDay = today + DAY_MS;
+    } else if (type === "hard") {
+      c.interval = previewHardDays(c);
+      c.nextReviewDay = today + c.interval * DAY_MS;
+    } else if (type === "good") {
+      c.reps = (c.reps || 0) + 1;
+      const idx = Math.min(c.reps - 1, EBBINGHAUS_DAYS.length - 1);
+      c.interval = EBBINGHAUS_DAYS[idx];
+      c.nextReviewDay = today + c.interval * DAY_MS;
+    } else if (type === "easy") {
+      c.reps = (c.reps || 0) + 1;
+      const goodIdx = Math.min(c.reps - 1, EBBINGHAUS_DAYS.length - 1);
+      const easyIdx = Math.min(goodIdx + 1, EBBINGHAUS_DAYS.length - 1);
+      c.interval = EBBINGHAUS_DAYS[easyIdx];
+      c.nextReviewDay = today + c.interval * DAY_MS;
+    }
+    return c;
+  }
+
+  function updateLocalFileStatus() {
+    const el = $("#localFileStatus");
+    if (!el) return;
+    if (projectDataApi) {
+      el.textContent = "已连接项目 data/ 文件夹，数据自动保存到 data/minianaki-data.json";
+      el.className = "status-text ok";
+    } else if (localDirHandle) {
+      el.textContent = `已绑定文件夹「${localDirHandle.name}」，保存至 ${DISK_FILENAME}`;
+      el.className = "status-text ok";
+    } else if (localFileHandle) {
+      el.textContent = "已绑定单个 JSON 文件（旧方式），保存时会自动写入";
+      el.className = "status-text ok";
+    } else if (window.showDirectoryPicker) {
+      el.textContent = "未绑定文件夹；数据在浏览器 IndexedDB，建议用 server.py 启动或绑定文件夹";
+      el.className = "status-text warn";
+    } else {
+      el.textContent = "请用 Chrome/Edge，并用 python server.py 启动以使用 data/ 文件夹";
+      el.className = "status-text warn";
+    }
+  }
+
+  async function bindLocalFolder() {
+    if (!window.showDirectoryPicker) {
+      alert("请使用 Chrome 或 Edge 浏览器以绑定本地文件夹");
+      return;
+    }
+    try {
+      localDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      localFileHandle = null;
+      await idbSet("dirHandle", localDirHandle);
+      await idbSet("fileHandle", null);
+      const existing = await readFromDir();
+      if (existing?.cards?.length) {
+        if (cards.length) {
+          if (confirm("文件夹里已有数据，是否用文件夹内容覆盖当前卡片？")) {
+            applySnapshot(existing);
+          }
+        } else {
+          applySnapshot(existing);
+        }
+      }
+      await persistAll();
+      refreshUI();
+      updateLocalFileStatus();
+      showToast("已绑定本地文件夹");
+    } catch (e) {
+      if (e.name !== "AbortError") alert("绑定失败：" + e.message);
+    }
+  }
+
+  async function importFromJsonFile() {
+    try {
+      let file;
+      if (window.showOpenFilePicker) {
+        const [handle] = await window.showOpenFilePicker({
+          types: [{ description: "JSON", accept: { "application/json": [".json"] } }],
+        });
+        file = await handle.getFile();
+      } else {
+        file = await new Promise((resolve, reject) => {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = ".json,application/json";
+          input.onchange = () => resolve(input.files?.[0] || null);
+          input.click();
+          setTimeout(() => reject(new Error("cancel")), 60000);
+        });
+        if (!file) return;
+      }
+      const data = JSON.parse(await file.text());
+      if (!Array.isArray(data.cards) && !Array.isArray(data)) {
+        alert("JSON 格式不正确");
+        return;
+      }
+      if (!confirm("将用文件内容覆盖当前全部卡片，确定吗？")) return;
+      applySnapshot(data);
+      await persistAll();
+      refreshUI();
+      showToast("已从 JSON 恢复");
+    } catch (e) {
+      if (e.name !== "AbortError" && e.message !== "cancel") alert("导入失败：" + e.message);
+    }
+  }
+
+  const draft = {
+    front: { text: "", imgs: [], audio: "" },
+    back: { text: "", imgs: [], audio: "" },
+  };
+
+  function startOfDay(d = new Date()) {
+    const x = new Date(d);
+    x.setHours(0, 0, 0, 0);
+    return x.getTime();
+  }
+
+  function todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function saveCards() {
+    persistAll()
+      .then(() => {
+        refreshUI();
+        postSettingsToSW();
+      })
+      .catch(() => showToast("保存失败，请检查磁盘空间"));
+  }
+
+  function saveSettings() {
+    persistAll()
+      .then(() => postSettingsToSW())
+      .catch(() => showToast("设置保存失败"));
+  }
+
+  function isDue(card) {
+    return card.nextReviewDay <= startOfDay();
+  }
+
+  function getDueCards() {
+    return cards.filter(isDue).sort((a, b) => a.nextReviewDay - b.nextReviewDay);
+  }
+
+  function hasOverdue() {
+    return getDueCards().length > 0;
+  }
+
+  function getBacklogCards() {
+    const today = startOfDay();
+    return cards.filter((c) => c.nextReviewDay < today);
+  }
+
+  function mustReviewBeforeAdd() {
+    return getDueCards().length > 0;
+  }
+
+  function updateCreateLock() {
+    const due = getDueCards().length;
+    const backlog = getBacklogCards().length;
+    const blocked = due > 0;
+    document.body.classList.toggle("create-locked", blocked);
+    $("#createBlocked").classList.toggle("hidden", !blocked);
+    const saveBtn = $("#btnSaveCard");
+    if (saveBtn) saveBtn.disabled = blocked;
+    const msgEl = $("#createBlockedMsg");
+    if (msgEl && blocked) {
+      if (backlog > 0) {
+        msgEl.textContent = `昨日及更早还有 ${backlog} 张未复习（当前共 ${due} 张待复习）。请全部完成后，才能添加新卡片。`;
+      } else {
+        msgEl.textContent = `今日还有 ${due} 张待复习。请先完成今日复习，再添加新卡片。`;
+      }
+    }
+  }
+
+  /* —— 编辑区 —— */
+  function getSideEl(side) {
+    return $(`.card-side[data-side="${side}"]`);
+  }
+
+  function getDraftSide(side) {
+    return draft[side];
+  }
+
+  function readDraftFromDOM() {
+    ["front", "back"].forEach((side) => {
+      const zone = getSideEl(side).querySelector(".edit-zone");
+      draft[side].text = zone.querySelector("[data-field=text]").value.trim();
+    });
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = $("#pasteToast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+
+  function renderGallery(side) {
+    const el = getSideEl(side).querySelector("[data-gallery]");
+    const imgs = getDraftSide(side).imgs;
+    if (!imgs.length) {
+      el.innerHTML = `<div class="img-gallery-empty">粘贴的图片会显示在这里（Ctrl+V）</div>`;
+      el.classList.remove("flash");
+      return;
+    }
+    el.innerHTML = imgs
+      .map(
+        (src, i) =>
+          `<div class="img-thumb"><img src="${src}" alt="" /><button type="button" data-rm-img="${i}" aria-label="删除">×</button></div>`
+      )
+      .join("");
+    el.classList.add("flash");
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setTimeout(() => el.classList.remove("flash"), 600);
+  }
+
+  function renderAudio(side) {
+    const root = getSideEl(side);
+    const data = getDraftSide(side);
+    const audio = root.querySelector("[data-audio-preview]");
+    const clearBtn = root.querySelector('[data-action="clear-audio"]');
+    if (data.audio) {
+      audio.src = data.audio;
+      audio.hidden = false;
+      clearBtn.classList.remove("hidden");
+    } else {
+      audio.removeAttribute("src");
+      audio.hidden = true;
+      clearBtn.classList.add("hidden");
+    }
+  }
+
+  const activeRecording = { side: null, mr: null, stream: null };
+
+  function setRecordingUI(recordingSide) {
+    ["front", "back"].forEach((s) => {
+      const root = getSideEl(s);
+      const btn = root.querySelector('[data-action="record-audio"]');
+      const hint = root.querySelector("[data-record-hint]");
+      const on = recordingSide === s;
+      if (btn) {
+        btn.textContent = on ? "停止录音" : "开始录音";
+        btn.classList.toggle("btn-recording", on);
+        btn.disabled = recordingSide !== null && !on;
+      }
+      hint?.classList.toggle("hidden", !on);
+    });
+  }
+
+  function stopActiveRecording() {
+    if (activeRecording.mr && activeRecording.mr.state === "recording") {
+      activeRecording.mr.stop();
+    } else {
+      activeRecording.stream?.getTracks().forEach((t) => t.stop());
+      activeRecording.side = null;
+      activeRecording.mr = null;
+      activeRecording.stream = null;
+      setRecordingUI(null);
+    }
+  }
+
+  async function toggleRecording(side) {
+    if (activeRecording.side === side && activeRecording.mr?.state === "recording") {
+      activeRecording.mr.stop();
+      return;
+    }
+    if (activeRecording.mr) stopActiveRecording();
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      alert("当前浏览器不支持录音，请使用 Chrome / Edge");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "";
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const chunks = [];
+      mr.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      mr.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+        const reader = new FileReader();
+        reader.onload = () => {
+          getDraftSide(side).audio = reader.result;
+          renderAudio(side);
+          showToast("录音已保存");
+        };
+        reader.readAsDataURL(blob);
+        activeRecording.side = null;
+        activeRecording.mr = null;
+        activeRecording.stream = null;
+        setRecordingUI(null);
+      };
+      mr.start();
+      activeRecording.side = side;
+      activeRecording.mr = mr;
+      activeRecording.stream = stream;
+      setRecordingUI(side);
+      showToast("正在录音… 再次点击停止");
+    } catch (e) {
+      alert("无法使用麦克风，请在浏览器设置中允许访问：" + (e.message || e.name));
+    }
+  }
+
+  function collectClipboardImages(e) {
+    const cd = e.clipboardData;
+    if (!cd) return [];
+    const fromItems = [];
+    if (cd.items?.length) {
+      for (const item of cd.items) {
+        if (item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) fromItems.push(f);
+        }
+      }
+    }
+    if (fromItems.length) return fromItems;
+    if (cd.files?.length) {
+      return [...cd.files].filter((f) => f.type.startsWith("image/"));
+    }
+    return [];
+  }
+
+  let pasteBusy = false;
+  function handlePaste(e, side) {
+    if (pasteBusy) return;
+    const imageFiles = collectClipboardImages(e);
+    if (!imageFiles.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pasteBusy = true;
+    addImagesToSide(side, imageFiles, true);
+    setTimeout(() => { pasteBusy = false; }, 200);
+  }
+
+  function addImagesToSide(side, files, fromPaste = false) {
+    const list = getDraftSide(side).imgs;
+    const imageFiles = [...files].filter((f) => f && f.type.startsWith("image/"));
+    if (!imageFiles.length) {
+      if (fromPaste) showToast("剪贴板里没有检测到图片");
+      return;
+    }
+    let done = 0;
+    imageFiles.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        list.push(reader.result);
+        done++;
+        if (done === imageFiles.length) {
+          renderGallery(side);
+          showToast(`已粘贴 ${imageFiles.length} 张图片`);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function bindEditZone(side) {
+    const root = getSideEl(side);
+    const zone = root.querySelector(".edit-zone");
+    const imgInput = root.querySelector('[data-input="images"]');
+    const audioInput = root.querySelector('[data-input="audio"]');
+
+    renderGallery(side);
+
+    zone.addEventListener("focusin", () => zone.classList.add("focused"));
+    zone.addEventListener("focusout", () => zone.classList.remove("focused"));
+
+    zone.addEventListener("paste", (e) => handlePaste(e, side), true);
+
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      zone.classList.add("drag-over");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("drag-over"));
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      zone.classList.remove("drag-over");
+      const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+      if (files.length) addImagesToSide(side, files);
+    });
+
+    root.querySelector('[data-action="pick-images"]').addEventListener("click", () => imgInput.click());
+    imgInput.addEventListener("change", () => {
+      addImagesToSide(side, imgInput.files);
+      imgInput.value = "";
+    });
+
+    root.querySelector('[data-action="pick-audio"]').addEventListener("click", () => audioInput.click());
+    root.querySelector('[data-action="record-audio"]').addEventListener("click", () => toggleRecording(side));
+    audioInput.addEventListener("change", () => {
+      const file = audioInput.files?.[0];
+      audioInput.value = "";
+      if (!file) return;
+      const isMp3 =
+        file.type === "audio/mpeg" ||
+        file.type === "audio/mp3" ||
+        file.name.toLowerCase().endsWith(".mp3");
+      if (!isMp3) {
+        alert("仅支持 MP3 格式");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        getDraftSide(side).audio = reader.result;
+        renderAudio(side);
+      };
+      reader.readAsDataURL(file);
+    });
+
+    root.querySelector('[data-action="clear-audio"]').addEventListener("click", () => {
+      if (activeRecording.side === side) stopActiveRecording();
+      getDraftSide(side).audio = "";
+      renderAudio(side);
+    });
+
+    root.querySelector("[data-gallery]").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-rm-img]");
+      if (!btn) return;
+      const idx = Number(btn.dataset.rmImg);
+      getDraftSide(side).imgs.splice(idx, 1);
+      renderGallery(side);
+    });
+  }
+
+  function resetDraft() {
+    stopActiveRecording();
+    draft.front = { text: "", imgs: [], audio: "" };
+    draft.back = { text: "", imgs: [], audio: "" };
+    ["front", "back"].forEach((side) => {
+      const zone = getSideEl(side).querySelector(".edit-zone");
+      zone.querySelector("[data-field=text]").value = "";
+      renderGallery(side);
+      renderAudio(side);
+    });
+  }
+
+  function saveNewCard() {
+    if (mustReviewBeforeAdd()) {
+      alert("有待复习的卡片（含昨日未复习），请先完成复习再添加。");
+      switchTab("review");
+      startReviewSession();
+      return;
+    }
+    readDraftFromDOM();
+    if (!draft.front.text && !draft.front.imgs.length && !draft.back.text && !draft.back.imgs.length) {
+      alert("请至少填写正面或背面内容");
+      return;
+    }
+    const card = {
+      id: crypto.randomUUID(),
+      front: {
+        text: draft.front.text,
+        imgs: [...draft.front.imgs],
+        audio: draft.front.audio || "",
+      },
+      back: {
+        text: draft.back.text,
+        imgs: [...draft.back.imgs],
+        audio: draft.back.audio || "",
+      },
+      nextReviewDay: startOfDay(),
+      interval: 1,
+      reps: 0,
+    };
+    cards.push(card);
+    saveCards();
+    resetDraft();
+    alert("卡片已保存");
+  }
+
+  /* —— 复习 —— */
+  function renderFaceContent(sideData, textEl, imgsEl, audioBtn) {
+    textEl.textContent = sideData.text || "";
+    imgsEl.innerHTML = (sideData.imgs || [])
+      .map((src) => `<img src="${src}" alt="" />`)
+      .join("");
+    if (sideData.audio) {
+      audioBtn.classList.remove("hidden");
+      audioBtn.onclick = (e) => {
+        e.stopPropagation();
+        const a = new Audio(sideData.audio);
+        a.play();
+      };
+    } else {
+      audioBtn.classList.add("hidden");
+      audioBtn.onclick = null;
+    }
+  }
+
+  function showReviewCard() {
+    const card = reviewQueue[reviewIndex];
+    if (!card) {
+      endReviewSession();
+      return;
+    }
+    flipped = false;
+    $("#flipCard").classList.remove("flipped");
+    $("#gradeRow").classList.add("hidden");
+    $("#flipHint").classList.remove("hidden");
+
+    renderFaceContent(card.front, $("#rfText"), $("#rfImgs"), $("#rfAudioBtn"));
+    renderFaceContent(card.back, $("#rbText"), $("#rbImgs"), $("#rbAudioBtn"));
+
+    const total = reviewQueue.length;
+    $("#reviewProgress").textContent = `${reviewIndex + 1} / ${total}`;
+
+    const labels = previewSchedule(card);
+    $("#lblAgain").textContent = labels.again;
+    $("#lblHard").textContent = labels.hard;
+    $("#lblGood").textContent = labels.good;
+    $("#lblEasy").textContent = labels.easy;
+  }
+
+  function startReviewSession() {
+    reviewQueue = getDueCards();
+    reviewIndex = 0;
+    if (!reviewQueue.length) {
+      updateReviewPanel();
+      updateForceLock();
+      return;
+    }
+    $("#reviewIdle").classList.add("hidden");
+    $("#reviewEmpty").classList.add("hidden");
+    $("#reviewActive").classList.remove("hidden");
+    showReviewCard();
+    updateForceLock();
+  }
+
+  function endReviewSession() {
+    reviewQueue = [];
+    reviewIndex = 0;
+    updateReviewPanel();
+    updateForceLock();
+  }
+
+  function grade(type) {
+    const card = reviewQueue[reviewIndex];
+    const stored = cards.find((c) => c.id === card.id);
+    if (!stored) return;
+
+    const updated = applyGrade(stored, type);
+    Object.assign(stored, updated);
+    saveCards();
+
+    reviewIndex++;
+    if (reviewIndex >= reviewQueue.length) {
+      $("#reviewActive").classList.add("hidden");
+      $("#reviewIdle").classList.remove("hidden");
+      $("#reviewIdleMsg").textContent = "今日复习已完成";
+      reviewQueue = [];
+      reviewIndex = 0;
+      updateForceLock();
+    } else {
+      showReviewCard();
+    }
+  }
+
+  function onFlipClick(e) {
+    if (e.target.closest(".play-audio-btn")) return;
+    if (!reviewQueue.length) return;
+    flipped = !flipped;
+    $("#flipCard").classList.toggle("flipped", flipped);
+    if (flipped) {
+      $("#gradeRow").classList.remove("hidden");
+      $("#flipHint").classList.add("hidden");
+    }
+  }
+
+  /* —— 标签页 —— */
+  function switchTab(name) {
+    if (name === "create" && mustReviewBeforeAdd()) {
+      updateCreateLock();
+      return;
+    }
+    if (document.body.classList.contains("locked") && name !== "review") return;
+    $$(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+    $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}`));
+    if (name === "review") {
+      if (document.body.classList.contains("locked") && hasOverdue()) {
+        startReviewSession();
+      } else {
+        updateReviewPanel();
+      }
+    }
+  }
+
+  function updateReviewPanel() {
+    const due = getDueCards();
+    $("#reviewIdle").classList.add("hidden");
+    $("#reviewEmpty").classList.add("hidden");
+    $("#reviewActive").classList.add("hidden");
+
+    if (!cards.length) {
+      $("#reviewEmpty").classList.remove("hidden");
+      return;
+    }
+    if (!due.length) {
+      $("#reviewIdle").classList.remove("hidden");
+      return;
+    }
+    if (reviewQueue.length && reviewIndex < reviewQueue.length) {
+      $("#reviewActive").classList.remove("hidden");
+    } else {
+      startReviewSession();
+    }
+  }
+
+  function updateDueBadge() {
+    const n = getDueCards().length;
+    const el = $("#dueBadge");
+    el.textContent = `${n} 待复习`;
+    el.classList.toggle("alert", n > 0);
+    $("#forceCount").textContent = n;
+  }
+
+  function isActivelyReviewing() {
+    return reviewQueue.length > 0 && reviewIndex < reviewQueue.length;
+  }
+
+  function updateForceLock() {
+    const overdue = hasOverdue();
+    const lock = $("#forceLock");
+    const showOverlay = overdue && !isActivelyReviewing();
+    lock.classList.toggle("hidden", !showOverlay);
+    document.body.classList.toggle("locked", overdue);
+    $$("#tabBar .tab-btn").forEach((btn) => {
+      if (btn.dataset.tab !== "review") btn.disabled = overdue;
+    });
+    if (overdue && !$("#panel-review").classList.contains("active")) {
+      switchTab("review");
+    }
+  }
+
+  function refreshUI() {
+    updateCreateLock();
+    updateDueBadge();
+    updateForceLock();
+    if ($("#panel-review").classList.contains("active")) updateReviewPanel();
+  }
+
+  /* —— 通知 —— */
+  function updateNotifyStatus() {
+    const el = $("#notifyStatus");
+    if (!("Notification" in window)) {
+      el.textContent = "当前浏览器不支持通知";
+      el.className = "status-text warn";
+      return;
+    }
+    const p = Notification.permission;
+    if (p === "granted") {
+      el.textContent = "通知权限已开启";
+      el.className = "status-text ok";
+    } else if (p === "denied") {
+      el.textContent = "通知被拒绝，请在浏览器设置中允许本站通知";
+      el.className = "status-text err";
+    } else {
+      el.textContent = "请点击上方按钮开启通知";
+      el.className = "status-text warn";
+    }
+  }
+
+  function maybeNotify() {
+    if (!settings.reminderOn || !("Notification" in window)) return;
+    if (Notification.permission !== "granted") return;
+    if (settings.lastNotifyDate === todayStr()) return;
+
+    const [h, m] = (settings.reminderTime || "09:00").split(":").map(Number);
+    const now = new Date();
+    const target = new Date();
+    target.setHours(h, m, 0, 0);
+    if (now < target) return;
+
+    const due = getDueCards().length;
+    if (due === 0) return;
+
+    const title = "MiniAnki — 该复习了";
+    const body = `你有 ${due} 张卡片待复习，请打开网页完成今日任务。`;
+    if (navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: "notify", title, body, tag: "minianaki-" + todayStr() });
+    } else {
+      new Notification(title, { body, tag: "minianaki-" + todayStr(), requireInteraction: true });
+    }
+    settings.lastNotifyDate = todayStr();
+    saveSettings();
+  }
+
+  function registerSW() {
+    if (!("serviceWorker" in navigator)) return;
+    const swCode = `
+self.addEventListener("message", function(e) {
+  var d = e.data || {};
+  if (d.type === "notify" && d.title) {
+    self.registration.showNotification(d.title, {
+      body: d.body || "",
+      tag: d.tag || "minianaki",
+      requireInteraction: true
+    });
+  }
+  if (d.type === "schedule" && d.settings) {
+    schedule(d.settings);
+  }
+});
+function schedule(settings) {
+  if (!settings.reminderOn) return;
+  var parts = (settings.reminderTime || "09:00").split(":");
+  var h = parseInt(parts[0],10), m = parseInt(parts[1],10);
+  var now = new Date();
+  var next = new Date();
+  next.setHours(h, m, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  setTimeout(function() {
+    self.registration.showNotification("MiniAnki — 该复习了", {
+      body: "请打开 MiniAnki 完成今日复习。",
+      tag: "minianaki-daily",
+      requireInteraction: true
+    });
+    schedule(settings);
+  }, next - now);
+}
+schedule({ reminderOn: true, reminderTime: "09:00" });
+`;
+    const blob = new Blob([swCode], { type: "application/javascript" });
+    const url = URL.createObjectURL(blob);
+    navigator.serviceWorker.register(url).then((reg) => {
+      reg.active?.postMessage({ type: "schedule", settings });
+    }).catch(() => {});
+  }
+
+  function postSettingsToSW() {
+    navigator.serviceWorker?.controller?.postMessage({ type: "schedule", settings });
+  }
+
+  /* —— 导出 —— */
+  function exportData() {
+    const blob = new Blob([JSON.stringify(buildSnapshot(), null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `minianaki-backup-${todayStr()}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  /* —— 事件 —— */
+  function initEvents() {
+    $$(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    $("#btnSaveCard").addEventListener("click", saveNewCard);
+    $("#btnGoReview").addEventListener("click", () => {
+      switchTab("review");
+      startReviewSession();
+      updateForceLock();
+    });
+    $("#flipCard").addEventListener("click", onFlipClick);
+    $$("#gradeRow [data-grade]").forEach((btn) => {
+      btn.addEventListener("click", () => grade(btn.dataset.grade));
+    });
+
+    $("#btnForceReview").addEventListener("click", () => {
+      switchTab("review");
+      startReviewSession();
+      updateForceLock();
+    });
+
+    $("#reminderOn").addEventListener("change", (e) => {
+      settings.reminderOn = e.target.checked;
+      saveSettings();
+    });
+    $("#reminderTime").addEventListener("change", (e) => {
+      settings.reminderTime = e.target.value;
+      saveSettings();
+    });
+    $("#btnNotifyPerm").addEventListener("click", async () => {
+      if (!("Notification" in window)) return alert("浏览器不支持通知");
+      await Notification.requestPermission();
+      updateNotifyStatus();
+      postSettingsToSW();
+    });
+    $("#btnExport").addEventListener("click", exportData);
+    $("#btnBindFolder").addEventListener("click", bindLocalFolder);
+    $("#btnImport").addEventListener("click", importFromJsonFile);
+  }
+
+  async function init() {
+    await loadData();
+    $("#reminderOn").checked = settings.reminderOn !== false;
+    $("#reminderTime").value = settings.reminderTime || "09:00";
+
+    bindEditZone("front");
+    bindEditZone("back");
+    initEvents();
+    refreshUI();
+    updateNotifyStatus();
+    updateLocalFileStatus();
+    registerSW();
+
+    setInterval(maybeNotify, 60000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") maybeNotify();
+    });
+    maybeNotify();
+  }
+
+  init();
+})();
+  </script>
+</body>
+</html>
