@@ -504,7 +504,8 @@
     <section id="panel-review" class="panel">
       <div id="reviewIdle" class="empty-state hidden">
         <p id="reviewIdleMsg">今日复习已完成</p>
-        <p class="hint">没有待复习的卡片</p>
+        <p class="hint" id="reviewIdleHint">没有待复习的卡片</p>
+        <button type="button" class="btn btn-primary hidden" id="btnStartReview">开始复习</button>
       </div>
       <div id="reviewEmpty" class="empty-state hidden">
         <p>还没有卡片，请先在「新建卡片」添加。</p>
@@ -608,6 +609,7 @@
   let localDirHandle = null;
   let localFileHandle = null;
   let projectDataApi = false;
+  let serverApiVersion = 0;
   const DISK_FILENAME = "minianaki-data.json";
 
   /* —— IndexedDB 本地存储 —— */
@@ -675,28 +677,88 @@
 
   async function probeProjectApi() {
     try {
-      const r = await fetch("/api/data", { method: "GET" });
+      const r = await fetch("/api/data", { method: "GET", cache: "no-store" });
       projectDataApi = r.ok;
+      serverApiVersion = 0;
+      try {
+        const hr = await fetch("/api/health", { cache: "no-store" });
+        if (hr.ok) serverApiVersion = Number((await hr.json()).api) || 0;
+      } catch { /* 旧版 server 无 health 接口 */ }
       return projectDataApi;
     } catch {
       projectDataApi = false;
+      serverApiVersion = 0;
       return false;
     }
   }
 
   async function readProjectData() {
-    const r = await fetch("/api/data");
+    const r = await fetch("/api/data", { cache: "no-store" });
     if (!r.ok) return null;
     return r.json();
   }
 
   async function writeProjectData(snapshot) {
     if (!projectDataApi) return;
-    await fetch("/api/data", {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 120000);
+    try {
+      const r = await fetch("/api/data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(snapshot),
+        signal: ctrl.signal,
+      });
+      if (!r.ok) {
+        const msg = await r.text().catch(() => "");
+        throw new Error(msg || `服务器保存失败 (${r.status})`);
+      }
+    } catch (e) {
+      if (e.name === "AbortError") {
+        throw new Error("保存超时，数据较大请稍候再试或检查网络");
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function upsertCardOnServer(card) {
+    if (!projectDataApi) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 45000);
+    try {
+      const r = await fetch("/api/card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(card),
+        signal: ctrl.signal,
+      });
+      if (r.status === 404) {
+        throw new Error("服务器代码未更新：请上传最新 server.py 后执行 pm2 restart my-anki");
+      }
+      if (!r.ok) {
+        const msg = await r.text().catch(() => "");
+        throw new Error(msg || `保存卡片失败 (${r.status})`);
+      }
+    } catch (e) {
+      if (e.name === "AbortError") {
+        throw new Error("保存超时（45秒），请检查网络或重启服务器");
+      }
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function saveSettingsOnServer() {
+    if (!projectDataApi) return;
+    const r = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(snapshot),
+      body: JSON.stringify(settings),
     });
+    if (!r.ok) throw new Error(`设置保存失败 (${r.status})`);
   }
 
   async function writeToDir(snapshot) {
@@ -738,11 +800,7 @@
 
   async function writeToDisk(snapshot) {
     if (projectDataApi) {
-      try {
-        await writeProjectData(snapshot);
-      } catch (e) {
-        console.warn("写入项目 data/ 失败", e);
-      }
+      await writeProjectData(snapshot);
     }
     try {
       await writeToDir(snapshot);
@@ -783,12 +841,50 @@
     return null;
   }
 
-  async function persistAll() {
+  async function persistAll(options = {}) {
+    const { fullServerSync = false } = options;
     const snapshot = buildSnapshot();
-    await idbSet("snapshot", snapshot);
-    localStorage.setItem(STORAGE_CARDS, JSON.stringify(cards));
-    localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
-    await writeToDisk(snapshot);
+    if (projectDataApi) {
+      if (fullServerSync) {
+        await writeProjectData(snapshot);
+      }
+    } else {
+      await writeToDisk(snapshot);
+    }
+    try {
+      await idbSet("snapshot", snapshot);
+    } catch (e) {
+      console.warn("IndexedDB 缓存失败", e);
+      if (!projectDataApi) throw e;
+    }
+    try {
+      localStorage.setItem(STORAGE_CARDS, JSON.stringify(cards));
+      localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+    } catch (e) {
+      console.warn("localStorage 缓存失败（数据过大时常见）", e);
+      if (!projectDataApi) throw e;
+    }
+    if (projectDataApi) {
+      try {
+        await writeToDir(snapshot);
+      } catch (e) {
+        console.warn("写入绑定文件夹失败", e);
+      }
+      try {
+        await writeLocalFile(snapshot);
+      } catch (e) {
+        console.warn("写入绑定文件失败", e);
+      }
+    }
+  }
+
+  /** 保存单张卡片到服务器（只传这一张，避免上传整个库卡住） */
+  async function persistOneCard(card) {
+    if (projectDataApi) {
+      await upsertCardOnServer(card);
+    } else {
+      await persistAll();
+    }
   }
 
   async function loadData() {
@@ -842,7 +938,18 @@
       if (c.reps == null) migrated = true;
       return n;
     });
-    if (migrated && cards.length) await persistAll();
+    if (migrated && cards.length) await persistAll({ fullServerSync: true });
+
+    // 线上模式：以服务器为准，避免 localStorage/IndexedDB 旧数据造成「幽灵待复习」
+    if (projectDataApi && loaded) {
+      try {
+        localStorage.setItem(STORAGE_CARDS, JSON.stringify(cards));
+        localStorage.setItem(STORAGE_SETTINGS, JSON.stringify(settings));
+      } catch { /* 数据过大时忽略本地缓存 */ }
+      try {
+        await idbSet("snapshot", buildSnapshot());
+      } catch { /* ignore */ }
+    }
   }
 
   function normalizeCard(card) {
@@ -868,7 +975,7 @@
   function previewSchedule(card) {
     const base = normalizeCard({ ...card });
     return {
-      again: formatIntervalDays(1),
+      again: "今日",
       hard: formatIntervalDays(previewHardDays(base)),
       good: formatIntervalDays(previewGoodDays(base)),
       easy: formatIntervalDays(previewEasyDays(base)),
@@ -899,7 +1006,7 @@
     if (type === "again") {
       c.reps = 0;
       c.interval = 1;
-      c.nextReviewDay = today + DAY_MS;
+      c.nextReviewDay = today;
     } else if (type === "hard") {
       c.interval = previewHardDays(c);
       c.nextReviewDay = today + c.interval * DAY_MS;
@@ -922,8 +1029,10 @@
     const el = $("#localFileStatus");
     if (!el) return;
     if (projectDataApi) {
-      el.textContent = "已连接项目 data/ 文件夹，数据自动保存到 data/minianaki-data.json";
-      el.className = "status-text ok";
+      el.textContent = serverApiVersion >= 2
+        ? `已连接服务器（API v${serverApiVersion}，单卡快速保存）`
+        : "已连接服务器，但版本过旧——请更新 server.py 并 pm2 restart";
+      el.className = serverApiVersion >= 2 ? "status-text ok" : "status-text warn";
     } else if (localDirHandle) {
       el.textContent = `已绑定文件夹「${localDirHandle.name}」，保存至 ${DISK_FILENAME}`;
       el.className = "status-text ok";
@@ -959,7 +1068,7 @@
           applySnapshot(existing);
         }
       }
-      await persistAll();
+      await persistAll({ fullServerSync: true });
       refreshUI();
       updateLocalFileStatus();
       showToast("已绑定本地文件夹");
@@ -994,7 +1103,7 @@
       }
       if (!confirm("将用文件内容覆盖当前全部卡片，确定吗？")) return;
       applySnapshot(data);
-      await persistAll();
+      await persistAll({ fullServerSync: true });
       refreshUI();
       showToast("已从 JSON 恢复");
     } catch (e) {
@@ -1018,17 +1127,21 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
-  function saveCards() {
-    persistAll()
+  function saveCards(changedCard) {
+    const op = changedCard ? persistOneCard(changedCard) : persistAll({ fullServerSync: true });
+    return op
       .then(() => {
         refreshUI();
         postSettingsToSW();
       })
-      .catch(() => showToast("保存失败，请检查磁盘空间"));
+      .catch((e) => {
+        showToast("保存失败：" + (e.message || "请刷新后重试"));
+        throw e;
+      });
   }
 
   function saveSettings() {
-    persistAll()
+    (projectDataApi ? saveSettingsOnServer() : persistAll())
       .then(() => postSettingsToSW())
       .catch(() => showToast("设置保存失败"));
   }
@@ -1050,25 +1163,30 @@
     return cards.filter((c) => c.nextReviewDay < today);
   }
 
+  /** 仅「昨日及更早」未复习时禁止新建；今日待复习不阻断添加 */
   function mustReviewBeforeAdd() {
-    return getDueCards().length > 0;
+    return getBacklogCards().length > 0;
+  }
+
+  function dueCardLabel(card) {
+    const t = (card.front?.text || card.back?.text || "").trim();
+    if (t) return t.length > 24 ? t.slice(0, 24) + "…" : t;
+    if (card.front?.imgs?.length || card.back?.imgs?.length) return "（图片卡片）";
+    return "（无文字卡片）";
   }
 
   function updateCreateLock() {
     const due = getDueCards().length;
     const backlog = getBacklogCards().length;
-    const blocked = due > 0;
+    const blocked = backlog > 0;
     document.body.classList.toggle("create-locked", blocked);
     $("#createBlocked").classList.toggle("hidden", !blocked);
     const saveBtn = $("#btnSaveCard");
     if (saveBtn) saveBtn.disabled = blocked;
     const msgEl = $("#createBlockedMsg");
     if (msgEl && blocked) {
-      if (backlog > 0) {
-        msgEl.textContent = `昨日及更早还有 ${backlog} 张未复习（当前共 ${due} 张待复习）。请全部完成后，才能添加新卡片。`;
-      } else {
-        msgEl.textContent = `今日还有 ${due} 张待复习。请先完成今日复习，再添加新卡片。`;
-      }
+      const sample = getBacklogCards().slice(0, 3).map(dueCardLabel).join("、");
+      msgEl.textContent = `昨日及更早还有 ${backlog} 张未复习（当前共 ${due} 张待复习）。示例：${sample}。请先到「今日复习」完成积压，再添加新卡片。`;
     }
   }
 
@@ -1168,8 +1286,12 @@
     }
     if (activeRecording.mr) stopActiveRecording();
 
+    if (!window.isSecureContext) {
+      alert("录音需要 HTTPS 安全连接。\n请使用 https:// 地址打开（首次需在浏览器中信任证书），或使用「上传 MP3」代替。");
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
-      alert("当前浏览器不支持录音，请使用 Chrome / Edge");
+      alert("当前浏览器不支持录音，请使用 Chrome / Edge，并通过 https:// 访问");
       return;
     }
 
@@ -1344,7 +1466,12 @@
     });
   }
 
-  function saveNewCard() {
+  function sideHasContent(side) {
+    const d = draft[side];
+    return !!(d.text || d.imgs.length || d.audio);
+  }
+
+  async function saveNewCard() {
     if (mustReviewBeforeAdd()) {
       alert("有待复习的卡片（含昨日未复习），请先完成复习再添加。");
       switchTab("review");
@@ -1352,8 +1479,8 @@
       return;
     }
     readDraftFromDOM();
-    if (!draft.front.text && !draft.front.imgs.length && !draft.back.text && !draft.back.imgs.length) {
-      alert("请至少填写正面或背面内容");
+    if (!sideHasContent("front") && !sideHasContent("back")) {
+      alert("请至少填写正面或背面内容（文字、图片或音频）");
       return;
     }
     const card = {
@@ -1373,9 +1500,27 @@
       reps: 0,
     };
     cards.push(card);
-    saveCards();
-    resetDraft();
-    alert("卡片已保存");
+    const btn = $("#btnSaveCard");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "保存中…";
+    }
+    try {
+      await persistOneCard(card);
+      refreshUI();
+      postSettingsToSW();
+      resetDraft();
+      showToast("卡片已保存");
+    } catch (e) {
+      cards.pop();
+      alert("保存失败：" + (e.message || e));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "保存卡片";
+        updateCreateLock();
+      }
+    }
   }
 
   /* —— 复习 —— */
@@ -1450,19 +1595,31 @@
 
     const updated = applyGrade(stored, type);
     Object.assign(stored, updated);
-    saveCards();
 
-    reviewIndex++;
-    if (reviewIndex >= reviewQueue.length) {
-      $("#reviewActive").classList.add("hidden");
-      $("#reviewIdle").classList.remove("hidden");
-      $("#reviewIdleMsg").textContent = "今日复习已完成";
-      reviewQueue = [];
-      reviewIndex = 0;
-      updateForceLock();
-    } else {
-      showReviewCard();
-    }
+    saveCards(stored)
+      .then(() => {
+        if (type === "again") {
+          reviewQueue.push(stored);
+        }
+        reviewIndex++;
+        if (reviewIndex >= reviewQueue.length) {
+          $("#reviewActive").classList.add("hidden");
+          $("#reviewIdle").classList.remove("hidden");
+          $("#reviewIdleMsg").textContent = getDueCards().length ? "本轮已完成" : "今日复习已完成";
+          $("#reviewIdleHint").textContent = getDueCards().length
+            ? `仍有 ${getDueCards().length} 张待复习，可点击下方继续`
+            : "没有待复习的卡片";
+          $("#btnStartReview").classList.toggle("hidden", getDueCards().length === 0);
+          reviewQueue = [];
+          reviewIndex = 0;
+          updateForceLock();
+          updateDueBadge();
+          updateCreateLock();
+        } else {
+          showReviewCard();
+        }
+      })
+      .catch(() => { /* toast 已在 saveCards 中显示 */ });
   }
 
   function onFlipClick(e) {
@@ -1486,11 +1643,7 @@
     $$(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
     $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}`));
     if (name === "review") {
-      if (document.body.classList.contains("locked") && hasOverdue()) {
-        startReviewSession();
-      } else {
-        updateReviewPanel();
-      }
+      updateReviewPanel();
     }
   }
 
@@ -1499,6 +1652,7 @@
     $("#reviewIdle").classList.add("hidden");
     $("#reviewEmpty").classList.add("hidden");
     $("#reviewActive").classList.add("hidden");
+    $("#btnStartReview").classList.add("hidden");
 
     if (!cards.length) {
       $("#reviewEmpty").classList.remove("hidden");
@@ -1506,12 +1660,17 @@
     }
     if (!due.length) {
       $("#reviewIdle").classList.remove("hidden");
+      $("#reviewIdleMsg").textContent = "今日复习已完成";
+      $("#reviewIdleHint").textContent = "没有待复习的卡片";
       return;
     }
     if (reviewQueue.length && reviewIndex < reviewQueue.length) {
       $("#reviewActive").classList.remove("hidden");
     } else {
-      startReviewSession();
+      $("#reviewIdle").classList.remove("hidden");
+      $("#reviewIdleMsg").textContent = `今日有 ${due.length} 张待复习`;
+      $("#reviewIdleHint").textContent = "点击下方开始，或从新建页保存后会自动进入复习";
+      $("#btnStartReview").classList.remove("hidden");
     }
   }
 
@@ -1528,15 +1687,15 @@
   }
 
   function updateForceLock() {
-    const overdue = hasOverdue();
+    const backlog = getBacklogCards().length;
     const lock = $("#forceLock");
-    const showOverlay = overdue && !isActivelyReviewing();
+    const showOverlay = backlog > 0 && !isActivelyReviewing();
     lock.classList.toggle("hidden", !showOverlay);
-    document.body.classList.toggle("locked", overdue);
+    document.body.classList.toggle("locked", backlog > 0);
     $$("#tabBar .tab-btn").forEach((btn) => {
-      if (btn.dataset.tab !== "review") btn.disabled = overdue;
+      if (btn.dataset.tab !== "review") btn.disabled = backlog > 0;
     });
-    if (overdue && !$("#panel-review").classList.contains("active")) {
+    if (backlog > 0 && !$("#panel-review").classList.contains("active")) {
       switchTab("review");
     }
   }
@@ -1661,6 +1820,9 @@ schedule({ reminderOn: true, reminderTime: "09:00" });
       switchTab("review");
       startReviewSession();
       updateForceLock();
+    });
+    $("#btnStartReview").addEventListener("click", () => {
+      startReviewSession();
     });
     $("#flipCard").addEventListener("click", onFlipClick);
     $$("#gradeRow [data-grade]").forEach((btn) => {
